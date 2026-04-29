@@ -7,24 +7,13 @@ import com.facebook.react.modules.core.DeviceEventManagerModule;
 
 import androidx.annotation.Nullable;
 
-/**
- * Static helper that holds a ReactContext reference and fires
- * JavaScript events through it.
- *
- * Because BubbleService is a plain Android Service (not a React
- * Native module), it cannot directly talk to JS.  We store the
- * ReactContext here so the service can reach it.
- */
 public class BubbleEventEmitter {
 
     private static @Nullable ReactContext reactContext;
 
-    // ── Events ────────────────────────────────────────────────────────────────
     public static final String EVENT_PRESS  = "floating-bubble-press";
     public static final String EVENT_REMOVE = "floating-bubble-remove";
     public static final String EVENT_MOVE   = "floating-bubble-move";
-
-    // ─────────────────────────────────────────────────────────────────────────
 
     public static void setReactContext(ReactContext ctx) {
         reactContext = ctx;
@@ -47,10 +36,14 @@ public class BubbleEventEmitter {
 
     private static void sendEvent(String name, @Nullable WritableMap params) {
         if (reactContext == null) return;
-        if (!reactContext.hasActiveCatalystInstance()) return;
 
-        reactContext
+        // hasActiveCatalystInstance() is deprecated & crashes in RN 0.71+ and Use this safe way instead
+        try {
+            reactContext
                 .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter.class)
                 .emit(name, params);
+        } catch (Exception e) {
+            android.util.Log.w("BubbleEventEmitter", "Failed to send event: " + name, e);
+        }
     }
 }

@@ -4,10 +4,8 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
-import android.content.Context;
 import android.content.Intent;
 import android.graphics.PixelFormat;
-import android.graphics.Point;
 import android.os.Build;
 import android.os.IBinder;
 import android.util.DisplayMetrics;
@@ -20,62 +18,53 @@ import android.widget.ImageView;
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
 
-/**
- * BubbleService — foreground service that renders a draggable overlay bubble.
- *
- * The service keeps running even when the host app is in the background, which
- * is the whole point of a floating bubble.  It emits React Native events via
- * {@link BubbleEventEmitter}.
- */
 public class BubbleService extends Service {
 
-    // ── Intent extras ────────────────────────────────────────────────────────
-    public static final String ACTION_SHOW   = "BUBBLE_SHOW";
-    public static final String ACTION_HIDE   = "BUBBLE_HIDE";
-    public static final String EXTRA_X       = "bubble_x";
-    public static final String EXTRA_Y       = "bubble_y";
-    public static final String EXTRA_ICON    = "bubble_icon";
+    public static final String ACTION_SHOW = "BUBBLE_SHOW";
+    public static final String ACTION_HIDE = "BUBBLE_HIDE";
+    public static final String EXTRA_X     = "bubble_x";
+    public static final String EXTRA_Y     = "bubble_y";
+    public static final String EXTRA_ICON  = "bubble_icon";
 
-    // ── Notification ─────────────────────────────────────────────────────────
-    private static final String CHANNEL_ID   = "floating_bubble_channel";
-    private static final int    NOTIF_ID     = 1001;
+    private static final String CHANNEL_ID = "floating_bubble_channel";
+    private static final int    NOTIF_ID   = 1001;
 
-    // ── Window management ────────────────────────────────────────────────────
-    private WindowManager       windowManager;
-    private View                bubbleView;
+    private WindowManager windowManager;
+    private View          bubbleView;
     private WindowManager.LayoutParams params;
 
-    // ── Touch tracking ───────────────────────────────────────────────────────
-    private int initialX, initialY;
+    private int   initialX, initialY;
     private float initialTouchX, initialTouchY;
     private long  touchStartTime;
     private static final int CLICK_THRESHOLD_MS = 200;
 
-    // ── Remove zone ──────────────────────────────────────────────────────────
-    private View removeZone;
-    private int  screenWidth, screenHeight;
+    private int screenWidth, screenHeight;
 
-    // ─────────────────────────────────────────────────────────────────────────
+    private boolean foregroundStarted = false;
 
     @Override
     public void onCreate() {
         super.onCreate();
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         measureScreen();
+        startForegroundNotification();
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        startForegroundNotification();
         if (intent == null) return START_NOT_STICKY;
 
-        switch (intent.getAction() == null ? "" : intent.getAction()) {
+        String action = intent.getAction() == null ? "" : intent.getAction();
+        android.util.Log.d("BubbleService", "onStartCommand action: " + action);
+
+        switch (action) {
             case ACTION_SHOW:
-                int x       = intent.getIntExtra(EXTRA_X, 100);
-                int y       = intent.getIntExtra(EXTRA_Y, 200);
+                int x      = intent.getIntExtra(EXTRA_X, 100);
+                int y      = intent.getIntExtra(EXTRA_Y, 200);
                 String icon = intent.getStringExtra(EXTRA_ICON);
                 showBubble(x, y, icon);
                 break;
+
             case ACTION_HIDE:
                 hideBubble();
                 break;
@@ -83,33 +72,41 @@ public class BubbleService extends Service {
         return START_STICKY;
     }
 
-    // ── Show / Hide ───────────────────────────────────────────────────────────
+    // Show / Hide
 
     private void showBubble(int x, int y, @Nullable String iconName) {
         if (bubbleView != null) {
-            // Already showing — just update position
             params.x = x;
             params.y = y;
-            windowManager.updateViewLayout(bubbleView, params);
+            try {
+                windowManager.updateViewLayout(bubbleView, params);
+            } catch (Exception e) {
+                android.util.Log.e("BubbleService", "updateViewLayout failed", e);
+            }
             return;
         }
 
-        // Resolve icon drawable
         int iconRes = resolveIcon(iconName);
 
         ImageView imageView = new ImageView(this);
         imageView.setImageResource(iconRes);
 
-        // Window layout params
+        int sizePx = dpToPx(60);
+        imageView.setLayoutParams(new android.view.ViewGroup.LayoutParams(sizePx, sizePx));
+        imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        imageView.setPadding(8, 8, 8, 8);
+        imageView.setBackgroundResource(android.R.drawable.ic_dialog_info);
+
         int overlayType = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                 : WindowManager.LayoutParams.TYPE_PHONE;
 
         params = new WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.WRAP_CONTENT,
+                sizePx,
+                sizePx,
                 overlayType,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
         );
         params.gravity = Gravity.TOP | Gravity.START;
@@ -121,20 +118,27 @@ public class BubbleService extends Service {
         bubbleView = imageView;
         try {
             windowManager.addView(bubbleView, params);
+            android.util.Log.d("BubbleService", "Bubble added at " + x + ", " + y);
         } catch (Exception e) {
-            e.printStackTrace();
+            android.util.Log.e("BubbleService", "addView failed: " + e.getMessage(), e);
+            bubbleView = null;
         }
     }
 
     private void hideBubble() {
         if (bubbleView != null) {
-            windowManager.removeView(bubbleView);
+            try {
+                windowManager.removeView(bubbleView);
+            } catch (Exception e) {
+                android.util.Log.e("BubbleService", "removeView failed", e);
+            }
             bubbleView = null;
         }
+        stopForeground(true);
         stopSelf();
     }
 
-    // ── Touch ─────────────────────────────────────────────────────────────────
+    // Touch
 
     private class BubbleTouchListener implements View.OnTouchListener {
         @Override
@@ -149,9 +153,16 @@ public class BubbleService extends Service {
                     return true;
 
                 case MotionEvent.ACTION_MOVE:
-                    params.x = initialX + (int)(event.getRawX() - initialTouchX);
-                    params.y = initialY + (int)(event.getRawY() - initialTouchY);
-                    windowManager.updateViewLayout(bubbleView, params);
+                    int newX = initialX + (int)(event.getRawX() - initialTouchX);
+                    int newY = initialY + (int)(event.getRawY() - initialTouchY);
+                    // FIX: clamp supaya bubble tidak keluar layar
+                    params.x = Math.max(0, Math.min(newX, screenWidth  - dpToPx(60)));
+                    params.y = Math.max(0, Math.min(newY, screenHeight - dpToPx(60)));
+                    try {
+                        windowManager.updateViewLayout(bubbleView, params);
+                    } catch (Exception e) {
+                        android.util.Log.e("BubbleService", "move failed", e);
+                    }
                     BubbleEventEmitter.sendMoveEvent(params.x, params.y);
                     return true;
 
@@ -161,10 +172,8 @@ public class BubbleService extends Service {
                     float dy = Math.abs(event.getRawY() - initialTouchY);
 
                     if (duration < CLICK_THRESHOLD_MS && dx < 10 && dy < 10) {
-                        // It's a tap
                         BubbleEventEmitter.sendPressEvent();
                     } else if (isOverRemoveZone(event)) {
-                        // Dragged to remove zone
                         BubbleEventEmitter.sendRemoveEvent();
                         hideBubble();
                     }
@@ -174,15 +183,13 @@ public class BubbleService extends Service {
         }
     }
 
-    // ── Helpers ───────────────────────────────────────────────────────────────
+    // Helpers
 
     private boolean isOverRemoveZone(MotionEvent event) {
-        // Simple bottom-centre remove zone: bottom 15% of screen, centred
-        float centerX = screenWidth / 2f;
+        float centerX      = screenWidth  / 2f;
         float bottomZoneTop = screenHeight * 0.85f;
-        float rawX = event.getRawX();
-        float rawY = event.getRawY();
-        return rawY > bottomZoneTop && Math.abs(rawX - centerX) < 150;
+        return event.getRawY() > bottomZoneTop
+                && Math.abs(event.getRawX() - centerX) < 150;
     }
 
     private int resolveIcon(@Nullable String iconName) {
@@ -190,10 +197,9 @@ public class BubbleService extends Service {
             int res = getResources().getIdentifier(iconName, "drawable", getPackageName());
             if (res != 0) return res;
         }
-        // Fallback: look for bubble_icon in host app, then our own placeholder
         int res = getResources().getIdentifier("bubble_icon", "drawable", getPackageName());
         if (res != 0) return res;
-        return android.R.drawable.ic_dialog_info;
+        return android.R.drawable.ic_menu_mylocation;
     }
 
     private void measureScreen() {
@@ -203,26 +209,41 @@ public class BubbleService extends Service {
         screenHeight = dm.heightPixels;
     }
 
-    // ── Foreground notification ───────────────────────────────────────────────
+    private int dpToPx(int dp) {
+        float density = getResources().getDisplayMetrics().density;
+        return Math.round(dp * density);
+    }
+
+    // Foreground notification
 
     private void startForegroundNotification() {
+        if (foregroundStarted) return;
+        foregroundStarted = true;
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel channel = new NotificationChannel(
-                    CHANNEL_ID, "Floating Bubble", NotificationManager.IMPORTANCE_MIN);
+                    CHANNEL_ID,
+                    "Floating Bubble",
+                    NotificationManager.IMPORTANCE_MIN
+            );
             channel.setShowBadge(false);
+            channel.setSound(null, null);
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (nm != null) nm.createNotificationChannel(channel);
         }
 
         Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setContentTitle("Floating Bubble")
-                .setContentText("Running in background")
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentText("Tap to return to app")
+                .setSmallIcon(android.R.drawable.ic_menu_mylocation)
                 .setPriority(NotificationCompat.PRIORITY_MIN)
+                .setSilent(true)
                 .setOngoing(true)
                 .build();
 
+        // Android 14+ doesn't need foregroundServiceType for bubble overlay set the regular startForeground
         startForeground(NOTIF_ID, notification);
+        android.util.Log.d("BubbleService", "Foreground started");
     }
 
     @Nullable
@@ -232,7 +253,9 @@ public class BubbleService extends Service {
     @Override
     public void onDestroy() {
         if (bubbleView != null) {
-            windowManager.removeView(bubbleView);
+            try {
+                windowManager.removeView(bubbleView);
+            } catch (Exception ignored) {}
             bubbleView = null;
         }
         super.onDestroy();

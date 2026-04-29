@@ -1,6 +1,7 @@
 package com.example.floatingbubble;
 
 import android.content.Intent;
+import android.os.Build;
 
 import com.facebook.react.bridge.Promise;
 import com.facebook.react.bridge.ReactApplicationContext;
@@ -8,10 +9,6 @@ import com.facebook.react.bridge.ReadableMap;
 import com.facebook.react.bridge.WritableMap;
 import com.facebook.react.bridge.Arguments;
 
-/**
- * FloatingBubbleModule — pure implementation logic, no RN module boilerplate.
- * Instantiated by FloatingBubbleModuleImpl.
- */
 public class FloatingBubbleModule {
 
     private final ReactApplicationContext reactContext;
@@ -43,32 +40,47 @@ public class FloatingBubbleModule {
 
     public void showBubble(double x, double y, Promise promise) {
         if (!permissionHelper.hasPermission()) {
-            android.util.Log.e("Bubble", "NO PERMISSION");
             promise.reject("PERMISSION_DENIED",
-                    "SYSTEM_ALERT_WINDOW permission is required. Call requestPermission() first.");
+                    "SYSTEM_ALERT_WINDOW permission required. Call requestPermission() first.");
             return;
         }
 
-        Intent intent = new Intent(reactContext, BubbleService.class);
-        intent.setAction(BubbleService.ACTION_SHOW);
-        intent.putExtra(BubbleService.EXTRA_X, (int) x);
-        intent.putExtra(BubbleService.EXTRA_Y, (int) y);
-        reactContext.startForegroundService(intent);
-        promise.resolve(null);
+        try {
+            Intent intent = new Intent(reactContext, BubbleService.class);
+            intent.setAction(BubbleService.ACTION_SHOW);
+            intent.putExtra(BubbleService.EXTRA_X, (int) x);
+            intent.putExtra(BubbleService.EXTRA_Y, (int) y);
+
+            // startForegroundService only for ACTION_SHOW
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                reactContext.startForegroundService(intent);
+            } else {
+                reactContext.startService(intent);
+            }
+            promise.resolve(null);
+        } catch (Exception e) {
+            promise.reject("START_SERVICE_FAILED", e.getMessage(), e);
+        }
     }
 
     public void hideBubble(Promise promise) {
-        Intent intent = new Intent(reactContext, BubbleService.class);
-        intent.setAction(BubbleService.ACTION_HIDE);
-        reactContext.startForegroundService(intent);
-        promise.resolve(null);
+        try {
+            // To hide, send ACTION_HIDE via the regular startService
+            // BubbleService.hideBubble() will call stopSelf() itself
+            Intent intent = new Intent(reactContext, BubbleService.class);
+            intent.setAction(BubbleService.ACTION_HIDE);
+            reactContext.startService(intent);
+            promise.resolve(null);
+        } catch (Exception e) {
+            promise.reject("STOP_SERVICE_FAILED", e.getMessage(), e);
+        }
     }
 
     public void setBubbleIcon(String iconName, Promise promise) {
         Intent intent = new Intent(reactContext, BubbleService.class);
         intent.setAction(BubbleService.ACTION_SHOW);
         intent.putExtra(BubbleService.EXTRA_ICON, iconName);
-        reactContext.startForegroundService(intent);
+        reactContext.startService(intent);
         promise.resolve(null);
     }
 
